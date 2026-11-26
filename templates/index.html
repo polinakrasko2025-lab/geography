@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  {% load static %}
+  <meta charset="utf-8">
+  <title>Волковысский район — интерактивный плакат</title>
+
+  <link rel="shortcut icon" href="{% static 'favicon.png' %}" type="image/png">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@700&display=swap&subset=cyrillic" rel="stylesheet">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.6.0/dist/leaflet.css" integrity="sha512-xwE/Az9zrjBIphAcBb3F6JVqxf46+CDLwfLMHloNu6KEQCAWi6HcDUbeOfBIptF7tcCzusKFjFw2yuvEpDL9wQ==" crossorigin=""/>
+  <link rel="stylesheet" href="{% static 'leaflet-sidebar.css' %}"/>
+
+  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.0/css/bootstrap.min.css" integrity="sha384-9aIt2nRpC12Uk9gS9baDl411NQApFmC26EwAOH8WgZl5MYYxFfc+NcPb1dKGj7Sk" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://unpkg.com/@ansur/leaflet-pulse-icon@0.1.1/dist/L.Icon.Pulse.css">
+
+  <style>
+    :root {
+      --ink: #1c2b24;
+      --text: #2b3a33;
+      --muted: #6a786f;
+      --paper: #fffdf9;
+      --forest: #1f6f50;
+      --forest-dark: #14513a;
+      --amber: #f2a93b;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+
+    html, body, #map { height: 100%; }
+    body {
+      padding: 0;
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      color: var(--ink);
+    }
+
+    /* ---------- Подсказка над маркером ---------- */
+    .leaflet-tooltip.place-tip {
+      background: rgba(255, 255, 255, .96);
+      border: 0;
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-weight: 600;
+      color: var(--ink);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+    }
+    .leaflet-tooltip-top.place-tip::before { border-top-color: rgba(255, 255, 255, .96); }
+
+    /* ---------- Боковая панель: прозрачная, внутри плавающая карточка ---------- */
+    .leaflet-sidebar { pointer-events: none; padding: 14px; }
+    .leaflet-sidebar > .leaflet-control {
+      background: transparent;
+      box-shadow: none !important;
+      border: 0 !important;
+      overflow: visible;
+      font-size: 1rem;
+      pointer-events: none;
+    }
+
+    .card-root {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .place-card {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      max-height: 100%;
+      overflow: hidden;
+      background: var(--paper);
+      border-radius: 22px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .38), 0 2px 8px rgba(0, 0, 0, .2);
+      transition: min-height .5s var(--ease);
+      animation: cardIn .45s var(--ease);
+    }
+    .place-card.expanded { min-height: 100%; }
+
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(24px) scale(.98); }
+      to   { opacity: 1; transform: none; }
+    }
+
+    /* ---------- Главное фото (одно и то же в кратком и полном виде) ---------- */
+    .hero {
+      position: relative;
+      flex: 0 0 auto;
+      height: 190px;
+      overflow: hidden;
+      background: #16372b;
+      transition: height .5s var(--ease);
+    }
+    .place-card.expanded .hero { height: 270px; }
+
+    .hero img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .hero-placeholder {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding-bottom: 36px;
+      color: rgba(255, 255, 255, .7);
+      font-size: .85rem;
+      text-align: center;
+      background: radial-gradient(circle at 30% 20%, #2f7d5b 0%, #16372b 70%);
+    }
+    .hero-shade {
+      position: absolute;
+      left: 0; right: 0; top: 0; bottom: 0;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(0, 0, 0, .38) 0%, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, .75) 100%);
+    }
+    .hero-title {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 16px;
+      margin: 0;
+      color: #fff;
+      font-family: 'Playfair Display', Georgia, serif;
+      font-weight: 700;
+      font-size: 1.65rem;
+      line-height: 1.15;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, .5);
+      transition: font-size .5s var(--ease);
+    }
+    .place-card.expanded .hero-title { font-size: 2.1rem; }
+
+    .icon-btn {
+      position: absolute;
+      top: 12px;
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, .93);
+      color: var(--ink);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, .3);
+      cursor: pointer;
+      transition: transform .15s, background .15s;
+    }
+    .icon-btn:hover { transform: scale(1.08); background: #fff; }
+    .icon-btn:focus { outline: 2px solid var(--amber); }
+    .icon-btn.close-btn { right: 12px; }
+    .icon-btn.back-btn { left: 12px; }
+
+    /* ---------- Тело карточки ---------- */
+    .card-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 22px 22px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .rich { font-size: .98rem; line-height: 1.6; color: var(--text); }
+    .rich p { margin: 0 0 .8rem; }
+    .rich h6 {
+      margin: 1.3rem 0 .4rem;
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--forest-dark);
+    }
+    .rich img { max-width: 100%; border-radius: 12px; }
+    .rich a { color: var(--forest); }
+
+    .btn-more {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 11px 24px;
+      border: 0;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #27895f, #1f6f50);
+      color: #fff;
+      font: 600 .95rem 'Inter', sans-serif;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(31, 111, 80, .35);
+      transition: transform .15s, box-shadow .15s;
+    }
+    .btn-more:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(31, 111, 80, .45); }
+    .btn-more:focus { outline: 2px solid var(--amber); outline-offset: 2px; }
+    .btn-more svg { transition: transform .2s; }
+    .btn-more:hover svg { transform: translateX(4px); }
+
+    .section-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 24px 0 12px;
+      color: var(--forest);
+      font-size: .74rem;
+      font-weight: 600;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .section-label::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, rgba(31, 111, 80, .35), transparent);
+    }
+    .section-label:first-child { margin-top: 0; }
+
+    /* ---------- Видео ---------- */
+    .video-box {
+      position: relative;
+      width: 100%;
+      padding-top: 56.25%;
+      overflow: hidden;
+      border-radius: 16px;
+      background: #0e1d17;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, .25);
+    }
+    .video-box iframe, .video-box video {
+      position: absolute;
+      left: 0; top: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+    .video-placeholder {
+      position: absolute;
+      left: 0; top: 0; right: 0; bottom: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 16px;
+      color: rgba(255, 255, 255, .75);
+      font-size: .88rem;
+      text-align: center;
+      border: 2px dashed rgba(255, 255, 255, .3);
+      border-radius: 16px;
+      background: radial-gradient(circle at 70% 20%, #25503f 0%, #0e1d17 75%);
+    }
+    .video-play {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, .15);
+      border: 2px solid rgba(255, 255, 255, .5);
+    }
+    .video-link { color: #fff; text-decoration: underline; }
+
+    /* ---------- Карусель и «Моё место» ---------- */
+    #place-photos { border-radius: 16px; overflow: hidden; box-shadow: 0 8px 22px rgba(0, 0, 0, .2); }
+
+    .my-place-slot {
+      margin-top: 24px;
+      padding: 14px 16px;
+      border: 2px dashed #17a2b8;
+      border-radius: 14px;
+      background: #f4fbfc;
+    }
+    .my-place-slot.filled { border: 0; background: transparent; padding: 0; }
+    .my-place-slot img { max-width: 100%; }
+
+    .spinner-wrap { height: 230px; display: flex; align-items: center; justify-content: center; background: #16372b; }
+
+    /* ---------- Смена краткого и полного вида ---------- */
+    .swap-enter-active, .swap-leave-active { transition: opacity .22s, transform .22s; }
+    .swap-enter { opacity: 0; transform: translateY(12px); }
+    .swap-leave-to { opacity: 0; transform: translateY(-6px); }
+
+    /* ---------- Телефон: краткая карточка снизу, полная на весь экран ---------- */
+    @media (max-width: 767px) {
+      .leaflet-sidebar { padding: 0; }
+      .place-card { border-radius: 22px 22px 0 0; }
+      .place-card.expanded { border-radius: 0; }
+      .hero { height: 170px; }
+      .place-card.expanded .hero { height: 230px; }
+      .place-card.expanded .hero-title { font-size: 1.8rem; }
+    }
+  </style>
+
+  {{ places_geojson|json_script:"places-geojson" }}
+
+  <script id="app-template" type="text/template">
+{% verbatim %}
+    <div class="card-root">
+
+      <div v-if="loading" class="place-card">
+        <div class="spinner-wrap">
+          <div class="spinner-grow text-light" style="width: 3rem; height: 3rem;" role="status">
+            <span class="sr-only">Загрузка…</span>
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="selectedPlace" class="place-card" v-bind:class="{expanded: expanded}">
+
+        <div class="hero">
+          <img v-if="mainPhotoSrc" v-bind:src="mainPhotoSrc" v-bind:alt="selectedPlace.title">
+          <div v-else class="hero-placeholder">
+            <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20l6-10 4 6 3-4 5 8z"/><circle cx="17" cy="6" r="2"/></svg>
+            <span>Здесь будет главное фото места<br>(добавьте его в админке)</span>
+          </div>
+          <div class="hero-shade"></div>
+
+          <button v-if="expanded" class="icon-btn back-btn" v-on:click="collapse" aria-label="Назад к краткой информации" title="Назад">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+          </button>
+          <button class="icon-btn close-btn" v-on:click="closeCard" aria-label="Закрыть" title="Закрыть">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+
+          <h2 class="hero-title">{{ selectedPlace.title }}</h2>
+        </div>
+
+        <div class="card-scroll" ref="scroller">
+          <transition name="swap" mode="out-in">
+
+            <!-- Краткая информация -->
+            <div v-if="!expanded" key="short">
+              <div class="rich mb-3" v-html="selectedPlace.short_description"></div>
+              <button class="btn-more" v-on:click="expand">
+                Подробнее
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+
+            <!-- Полная информация -->
+            <div v-else key="full">
+              <div class="section-label">О месте</div>
+              <div class="rich" v-html="selectedPlace.long_description"></div>
+
+              <div class="section-label">Видео</div>
+              <div class="video-box">
+                <video v-if="video && video.type === 'file'" v-bind:src="video.src" controls preload="metadata" playsinline></video>
+                <iframe v-else-if="video && video.type === 'iframe'" v-bind:src="video.src" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" v-bind:title="selectedPlace.title"></iframe>
+                <div v-else class="video-placeholder">
+                  <div class="video-play">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  </div>
+                  <template v-if="video && video.type === 'link'">
+                    <a class="video-link" v-bind:href="video.src" target="_blank" rel="noopener">Открыть видео в новой вкладке</a>
+                  </template>
+                  <template v-else>
+                    <span>Здесь будет видео о месте<br>(добавьте ссылку или файл в админке)</span>
+                  </template>
+                </div>
+              </div>
+
+              <template v-if="carouselImgs.length">
+                <div class="section-label">Фотографии</div>
+                <div id="place-photos" class="carousel slide" data-ride="carousel" data-interval="5000">
+                  <ol class="carousel-indicators">
+                    <template v-for="(img, index) in carouselImgs">
+                      <li v-bind:key="index" v-on:click="handlePhotosClick(index)" v-bind:class="{active: index==0}"></li>
+                    </template>
+                  </ol>
+                  <div class="carousel-inner">
+                    <template v-for="(img, index) in carouselImgs">
+                      <div v-bind:key="index" v-bind:class="{'carousel-item bg-light': 1, active: index==0}">
+                        <img v-bind:src="img" class="d-block w-100" v-bind:alt="selectedPlace.title">
+                      </div>
+                    </template>
+                  </div>
+                  <a class="carousel-control-prev" v-on:click="handlePhotosClick('prev')" role="button">
+                    <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                    <span class="sr-only">Назад</span>
+                  </a>
+                  <a class="carousel-control-next" v-on:click="handlePhotosClick('next')" role="button">
+                    <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                    <span class="sr-only">Вперёд</span>
+                  </a>
+                </div>
+              </template>
+
+              <button class="btn-more mt-4" v-on:click="collapse">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+                Кратко
+              </button>
+            </div>
+
+          </transition>
+        </div>
+      </div>
+    </div>
+{% endverbatim %}
+  </script>
+
+</head>
+<body>
+  <div id="sidebar">
+    <div id="sidebar-app"></div>
+  </div>
+
+  <div id="map"></div>
+
+  <script src="https://code.jquery.com/jquery-3.5.1.slim.min.js" integrity="sha384-DfXdz2htPH0lsSSs5nCTpuj/zy4C+OGpamoFVy38MVBnE+IbbVYUew+OrCXaRkfj" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/popper.js@1.16.0/dist/umd/popper.min.js" integrity="sha384-Q6E9RHvbIyZFJoft+2mJbHaEWldlvI9IOYy5n3zV9zzTtmI3UksdQRVvoxMfooAo" crossorigin="anonymous"></script>
+  <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.0/js/bootstrap.min.js" integrity="sha384-OgVRvuATP1z7JjHLkuOU7Xw704+h835Lr+6QL9UvYjZE3Ipu6Tp75j7Bh/kR0JKI" crossorigin="anonymous"></script>
+
+  <script src="https://unpkg.com/leaflet@1.6.0/dist/leaflet.js" integrity="sha512-gZwIG9x3wUXg2hdXF6+rVkLF/0Vi9U8D2Ntg4Ga5I5BZpVkVxlJWbSQtXPSiUTtC0TjtGOmxa1AJPuV0CPthew==" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet-control-custom@1.0.0/Leaflet.Control.Custom.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/loglevel/1.6.8/loglevel.min.js" integrity="sha256-O/iFn3B3kEV/q5PPVW8TVpRhoywaK7NN4UjdnBO9DXo=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/vue/2.6.11/vue.min.js" integrity="sha256-ngFW3UnAN0Tnm76mDuu7uUtYEcG3G5H1+zioJw3t+68=" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@ansur/leaflet-pulse-icon@0.1.1/dist/L.Icon.Pulse.js"></script>
+
+  <script src="{% static 'leaflet-sidebar.js' %}"></script>
+
+  <script>
+    var map = L.map('map', { attributionControl: false });
+    map.setView([53.16, 24.47], 13);
+    L.control.attribution({ position: 'bottomleft' }).addTo(map);
+
+    // ---- Подложка: только спутник (Esri) с подписями ----
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Спутник: Esri, Maxar, Earthstar Geographics',
+      maxNativeZoom: 18,
+      maxZoom: 20
+    }).addTo(map);
+
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+      maxNativeZoom: 18,
+      maxZoom: 20
+    }).addTo(map);
+
+    var sidebar = L.control.sidebar('sidebar', {
+      closeButton: false,
+      position: 'right'
+    });
+    map.addControl(sidebar);
+
+    // Переключатель отладки показывается только по адресу /?debug=1
+    if (/[?&]debug=1/.test(location.search)) {
+      L.control.custom({
+        position: 'bottomleft',
+        content: `
+          <label>
+              <input name="debug" type="checkbox" ${log.getLevel()<=1 && 'checked'}/>
+              Отладка
+          </label>`,
+        style: {
+          padding: '10px',
+          background: 'rgba(255, 255, 255, 0.7)',
+        },
+        events: {
+          click: event => {
+            if (event.target.name == 'debug'){
+              let level = event.target.checked && 'debug' || 'warn';
+              log.setLevel(level);
+              console.log(`Set log level: ${level}`)
+            }
+          },
+        }
+      }).addTo(map);
+    }
+
+    function loadJSON(elementId){
+      let element = document.getElementById(elementId);
+
+      if (!element){
+        log.error(`Not found element with id '${elementId}'.`)
+        return null;
+      }
+
+      return JSON.parse(element.textContent);
+    }
+
+    let places = loadJSON('places-geojson');
+    log.debug('Load GeoJSON for places', places);
+
+
+    L.geoJSON(places, {
+        pointToLayer: function(geoJsonPoint, latlng) {
+          if (geoJsonPoint.geometry.type != "Point"){
+            return
+          }
+
+          let color = geoJsonPoint.properties.color || '#ff4d2e';
+
+          var pulsingIcon = L.icon.pulse({
+            iconSize: [14, 14],
+            color: color,
+            fillColor: color,
+            heartbeat: 2.5,
+          });
+
+          let marker = L.marker(latlng, {
+            icon: pulsingIcon,
+            riseOnHover: true,
+          });
+
+          marker.bindTooltip(geoJsonPoint.properties.title, {
+            direction: 'top',
+            offset: [0, -8],
+            className: 'place-tip'
+          });
+
+          marker.on('click', function(event){
+            log.debug('Feature selected', geoJsonPoint);
+            sidebar.show();
+            loadPlaceInfo(geoJsonPoint.properties.placeId, geoJsonPoint.properties.detailsUrl);
+          });
+          return marker;
+        }
+    }).addTo(map);
+
+    function youtubeId(url) {
+      var m = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);
+      return m ? m[1] : null;
+    }
+
+    var sidebarApp = new Vue({
+      el: '#sidebar-app',
+      template: document.getElementById('app-template').innerHTML,
+      data: {
+        loadingPlaceId: null,
+        expanded: false,      // false: краткая карточка, true: полная информация
+        selectedPlace: null,  // object with attributes specified below
+          // title
+          // placeId
+          // imgs
+          // short_description
+          // long_description
+          // my_block
+          // video_url
+          // video_file
+      },
+      computed: {
+        loading: function () {
+          return this.loadingPlaceId !== null;
+        },
+        mainPhotoSrc: function () {
+          if (!this.selectedPlace || !this.selectedPlace.imgs.length){
+            return null;
+          }
+          return this.selectedPlace.imgs[0];
+        },
+        carouselImgs: function () {
+          if (!this.selectedPlace || !this.selectedPlace.imgs.length){
+            return [];
+          }
+          return this.selectedPlace.imgs.slice(1);
+        },
+        video: function () {
+          var p = this.selectedPlace;
+          if (!p) { return null; }
+          if (p.video_file) {
+            return { type: 'file', src: p.video_file };
+          }
+          var url = (p.video_url || '').trim();
+          if (!url) { return null; }
+
+          var id = youtubeId(url);
+          if (id) {
+            return { type: 'iframe', src: 'https://www.youtube.com/embed/' + id + '?rel=0' };
+          }
+          var vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+          if (vimeo) {
+            return { type: 'iframe', src: 'https://player.vimeo.com/video/' + vimeo[1] };
+          }
+          var rutube = url.match(/rutube\.ru\/(?:video|play\/embed)\/([0-9a-f]{32})/i);
+          if (rutube) {
+            return { type: 'iframe', src: 'https://rutube.ru/play/embed/' + rutube[1] };
+          }
+          if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url)) {
+            return { type: 'file', src: url };
+          }
+          return { type: 'link', src: url };
+        },
+      },
+      updated: function () {
+        this.$nextTick(function () {
+          // Код, будет запущен только после обновления всех представлений
+          $('#place-photos').carousel();
+        })
+      },
+      methods: {
+        handlePhotosClick: function(slideId='next') {
+          // default event handlers of Bootstrap Carousel conflict with Leaflet
+          // so custom handler will mimic expected carousel behaviour
+          $('#place-photos').carousel(slideId);
+        },
+        expand: function () {
+          this.expanded = true;
+          this.scrollToTop();
+        },
+        collapse: function () {
+          this.expanded = false;
+          this.scrollToTop();
+        },
+        closeCard: function () {
+          this.selectedPlace = null;
+          this.loadingPlaceId = null;
+          this.expanded = false;
+          sidebar.hide();
+        },
+        scrollToTop: function () {
+          var self = this;
+          this.$nextTick(function () {
+            if (self.$refs.scroller) { self.$refs.scroller.scrollTop = 0; }
+          });
+        },
+      },
+    });
+
+    map.on('click', function () {
+      sidebarApp.closeCard();
+    })
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') { return; }
+      if (sidebarApp.expanded) {
+        sidebarApp.collapse();
+      } else if (sidebarApp.selectedPlace || sidebarApp.loading) {
+        sidebarApp.closeCard();
+      }
+    });
+
+    async function loadPlaceInfo(placeId, detailsUrl){
+      sidebarApp.selectedPlace = null;
+      sidebarApp.expanded = false;
+      sidebarApp.loadingPlaceId = placeId;
+
+      try {
+        let response = await fetch(detailsUrl);
+
+        if (!response.ok){
+          return;
+        }
+
+        let data = await response.json();
+
+        if (sidebarApp.loadingPlaceId != placeId){
+          // Place loading was cancelled by user
+          return
+        }
+
+        sidebarApp.selectedPlace = {
+          title: data.title,
+          placeId: placeId,
+          imgs: data.imgs || [],
+          short_description: data.description_short,
+          long_description: data.description_long,
+          my_block: data.my_block,
+          video_url: data.video_url,
+          video_file: data.video_file,
+        };
+      } finally {
+        if (sidebarApp.loadingPlaceId == placeId){
+          sidebarApp.loadingPlaceId = null;
+        }
+      }
+    }
+  </script>
+</body>
+</html>
